@@ -1,0 +1,27 @@
+name: ingest
+
+# When to run: on every push to main, or by clicking "Run workflow"
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  list-new-files:
+    runs-on: ubuntu-latest        # a fresh Linux computer from GitHub
+    steps:
+      - name: Get the repo code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # full history, so git diff can compare commits
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: List new data files
+        env:
+          BEFORE_SHA: ${{ github.event.before }}   # commit before this push
+          AFTER_SHA: ${{ github.sha }}             # commit after this push
+        run: python scripts/ingest_files.py
