@@ -23,3 +23,7 @@ data/generated/
 
 # built API package (scripts/build_api_package.sh)
 build/
+
+# a local delivery run leaves its manifest here; the real one is in the lake
+/_SUCCESS
+.vscode/
