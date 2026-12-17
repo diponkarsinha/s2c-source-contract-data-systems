@@ -20,3 +20,6 @@ __pycache__/
 
 # generated daily deliveries (rebuilt from the seed, sent by the daily_delivery workflow)
 data/generated/
+
+# built API package (scripts/build_api_package.sh)
+build/
