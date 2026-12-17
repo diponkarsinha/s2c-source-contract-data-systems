@@ -1,0 +1,62 @@
+import sys
+from collections import defaultdict
+from decimal import Decimal
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import sql_source as s
+
+
+def po(**kw):
+    row = {
+        "EBELN": "4500000045",
+        "EBELP": "00010",
+        "BUKRS": "2000",
+        "LIFNR": "0000100175",
+        "BEDAT": "20260101",
+        "MENGE": "388,000",
+        "MEINS": "BOX",
+        "LOEKZ": "",
+    }
+    return row | kw
+
+
+def test_same_po_line_gives_same_receipts():
+    assert s.receipts_for(po(), "f.csv") == s.receipts_for(po(), "f.csv")
+
+
+def test_deleted_or_zero_lines_get_no_receipt():
+    assert s.receipts_for(po(LOEKZ="L"), "f.csv") == []
+    assert s.receipts_for(po(MENGE="0,000"), "f.csv") == []
+
+
+def test_receipts_after_order_date_and_sum_to_ordered_quantity():
+    rows = s.build()
+    assert rows, "no PO files found under data/"
+    by_line = defaultdict(list)
+    for r in rows:
+        by_line[(r.ebeln, r.ebelp)].append(r)
+    partial = [rs for rs in by_line.values() if len(rs) == 2]
+    assert partial, "expected some partial (two-step) receipts"
+    for rs in partial:
+        assert rs[0].menge > 0 and rs[1].menge > 0
+        assert rs[1].budat > rs[0].budat
+
+
+def test_partial_split_keeps_total():
+    for ebelp in (f"{n:05d}" for n in range(10, 2000, 10)):
+        rs = s.receipts_for(po(EBELP=ebelp, MENGE="7,000"), "f.csv")
+        assert sum(r.menge for r in rs) == Decimal("7.000")
+
+
+def test_keys_are_unique():
+    rows = s.build()
+    assert len({(r.mblnr, r.mjahr, r.zeile) for r in rows}) == len(rows)
+
+
+def test_sid_is_little_endian_guid():
+    assert s.sid("00000000-0000-0000-0000-000000000001") == "0x" + "00" * 15 + "01"
+    assert (
+        s.sid("01020304-0506-0708-090a-0b0c0d0e0f10")
+        == "0x0403020106050807090A0B0C0D0E0F10"
+    )

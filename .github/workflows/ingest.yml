@@ -59,6 +59,15 @@ jobs:
           FORCE_ALL: ${{ inputs.force_all || 'false' }}
         run: python scripts/ingest_files.py
 
+      # The mock SAP database changes with each delivery: goods receipts for the new PO lines.
+      - name: Upsert goods receipts into the source database
+        if: vars.SQL_SERVER != ''
+        env:
+          SQL_SERVER: ${{ vars.SQL_SERVER }}
+        run: |
+          pip install mssql-python==1.19.0
+          python scripts/sql_source.py
+
   test:
     runs-on: ubuntu-latest
     steps:
