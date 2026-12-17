@@ -21,6 +21,7 @@ import csv
 import hashlib
 import os
 import sys
+import time
 from dataclasses import astuple, dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -133,16 +134,30 @@ def build(data: Path = DATA) -> list[Receipt]:
     return sorted(by_key.values(), key=lambda r: (r.mblnr, r.mjahr, r.zeile))
 
 
-def connect():
+RESUMING = "is not currently available"  # error 40613: serverless DB still resuming from auto-pause
+
+
+def connect(attempts: int = 8, wait_seconds: int = 15):
+    """Connect; while the auto-paused DB resumes (about a minute), Azure refuses at once, so retry."""
     import mssql_python  # only needed when talking to the database
 
     server = os.environ["SQL_SERVER"]
     database = os.environ.get("SQL_DATABASE", "sqldb-s2c-source")
-    return mssql_python.connect(
-        f"Server=tcp:{server},1433;Database={database};Encrypt=yes;"
-        "Authentication=ActiveDirectoryDefault",
-        timeout=120,  # a serverless DB may need up to a minute to resume from auto-pause
-    )
+    for attempt in range(1, attempts + 1):
+        try:
+            return mssql_python.connect(
+                f"Server=tcp:{server},1433;Database={database};Encrypt=yes;"
+                "Authentication=ActiveDirectoryDefault",
+                timeout=120,
+            )
+        except mssql_python.exceptions.OperationalError as e:
+            if RESUMING not in str(e) or attempt == attempts:
+                raise
+            print(
+                f"database resuming from auto-pause, retry {attempt}/{attempts - 1} in {wait_seconds}s"
+            )
+            time.sleep(wait_seconds)
+    raise RuntimeError("unreachable")
 
 
 def setup(conn, users: list[str]) -> None:

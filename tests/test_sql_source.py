@@ -4,6 +4,8 @@ from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import pytest
+import sql_source
 import sql_source as s
 
 
@@ -60,3 +62,41 @@ def test_sid_is_little_endian_guid():
         s.sid("01020304-0506-0708-090a-0b0c0d0e0f10")
         == "0x0403020106050807090A0B0C0D0E0F10"
     )
+
+
+def _fake_driver(monkeypatch, errors: list[str]):
+    import types
+
+    class OperationalError(Exception):
+        pass
+
+    calls = []
+
+    def fake_connect(*_args, **_kwargs):
+        calls.append(1)
+        if errors:
+            raise OperationalError(errors.pop(0))
+        return "connection"
+
+    fake = types.SimpleNamespace(
+        connect=fake_connect,
+        exceptions=types.SimpleNamespace(OperationalError=OperationalError),
+    )
+    monkeypatch.setitem(sys.modules, "mssql_python", fake)
+    monkeypatch.setenv("SQL_SERVER", "example.database.windows.net")
+    monkeypatch.setattr(sql_source.time, "sleep", lambda _s: None)
+    return calls, OperationalError
+
+
+def test_connect_retries_while_the_database_resumes(monkeypatch):
+    resuming = "Database 'db' on server 's' is not currently available.  Please retry the connection later."
+    calls, _ = _fake_driver(monkeypatch, [resuming, resuming])
+    assert sql_source.connect() == "connection"
+    assert len(calls) == 3
+
+
+def test_connect_does_not_retry_other_errors(monkeypatch):
+    calls, error = _fake_driver(monkeypatch, ["Login failed for user"])
+    with pytest.raises(error):
+        sql_source.connect()
+    assert len(calls) == 1
