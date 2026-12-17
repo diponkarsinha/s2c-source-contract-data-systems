@@ -17,3 +17,6 @@ __pycache__/
 .DS_Store
 .vscode/
 .idea/
+
+# generated daily deliveries (rebuilt from the seed, sent by the daily_delivery workflow)
+data/generated/
