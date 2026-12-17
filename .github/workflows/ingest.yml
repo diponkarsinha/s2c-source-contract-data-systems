@@ -1,27 +1,69 @@
 name: ingest
 
-# When to run: on every push to main, or by clicking "Run workflow"
+# A push of data files to main is a delivery. "Run workflow" with force_all
+# re-delivers every file (a backfill); files are overwritten, so re-runs are safe.
 on:
   push:
     branches: [main]
+    paths: ["data/**"]
   workflow_dispatch:
+    inputs:
+      force_all:
+        description: "Deliver every data file again (backfill)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ingest
+  cancel-in-progress: false
 
 jobs:
-  list-new-files:
-    runs-on: ubuntu-latest        # a fresh Linux computer from GitHub
+  deliver:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AZCOPY_VERSION: "10.34.3"
     steps:
-      - name: Get the repo code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0          # full history, so git diff can compare commits
+          fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
 
-      - name: List new data files
+      - name: Log in to Azure (OIDC, no secret)
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.INGEST_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Install AzCopy
+        run: |
+          curl -fsSL -o azcopy.tgz "https://github.com/Azure/azure-storage-azcopy/releases/download/v${AZCOPY_VERSION}/azcopy_linux_amd64_${AZCOPY_VERSION}.tar.gz"
+          tar xzf azcopy.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/azcopy'
+          azcopy --version
+
+      - name: Deliver to landing/
         env:
-          BEFORE_SHA: ${{ github.event.before }}   # commit before this push
-          AFTER_SHA: ${{ github.sha }}             # commit after this push
+          AZCOPY_AUTO_LOGIN_TYPE: AZCLI
+          LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          FORCE_ALL: ${{ inputs.force_all || 'false' }}
         run: python scripts/ingest_files.py
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install pytest==9.2.0 && python -m pytest -q tests
