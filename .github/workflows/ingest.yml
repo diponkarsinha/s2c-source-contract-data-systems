@@ -50,6 +50,13 @@ jobs:
           tar xzf azcopy.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/azcopy'
           azcopy --version
 
+      # Only when the platform's lake firewall is on (repo variable LAKE_FIREWALL = on).
+      - name: Open the lake firewall for this runner
+        if: vars.LAKE_FIREWALL == 'on'
+        env:
+          LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
+        run: scripts/lake_firewall.sh open
+
       - name: Deliver to landing/
         env:
           AZCOPY_AUTO_LOGIN_TYPE: AZCLI
@@ -58,6 +65,12 @@ jobs:
           AFTER_SHA: ${{ github.sha }}
           FORCE_ALL: ${{ inputs.force_all || 'false' }}
         run: python scripts/ingest_files.py
+
+      - name: Close the lake firewall for this runner
+        if: always() && vars.LAKE_FIREWALL == 'on'
+        env:
+          LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
+        run: scripts/lake_firewall.sh close || echo "::warning::lake firewall rule not removed"
 
       # The mock SAP database changes with each delivery: goods receipts for the new PO lines.
       - name: Open the SQL firewall for this runner

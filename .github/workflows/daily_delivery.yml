@@ -72,12 +72,25 @@ jobs:
           tar xzf azcopy.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/azcopy'
           azcopy --version
 
+      # Only when the platform's lake firewall is on (repo variable LAKE_FIREWALL = on).
+      - name: Open the lake firewall for this runner
+        if: vars.LAKE_FIREWALL == 'on'
+        env:
+          LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
+        run: scripts/lake_firewall.sh open
+
       - name: Deliver to landing/
         env:
           AZCOPY_AUTO_LOGIN_TYPE: AZCLI
           LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
           DELIVER_DIR: data/generated
         run: python scripts/ingest_files.py
+
+      - name: Close the lake firewall for this runner
+        if: always() && vars.LAKE_FIREWALL == 'on'
+        env:
+          LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
+        run: scripts/lake_firewall.sh close || echo "::warning::lake firewall rule not removed"
 
       # Goods receipts for the new PO lines (MERGE: rows already there stay unchanged).
       - name: Open the SQL firewall for this runner
