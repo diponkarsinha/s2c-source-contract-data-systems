@@ -1,0 +1,4 @@
+# Pinned packages for the source scripts and tests
+pyarrow==26.0.1
+pytest==9.2.0
+ruff==0.17.7

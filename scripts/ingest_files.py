@@ -5,6 +5,9 @@ landing/<system>/<table>/<YYYY>/<MM>/<DD>/<file>, the date taken from the
 8-digit date in the file name. After all files of a date are uploaded,
 landing/_deliveries/<YYYY>/<MM>/<DD>/_SUCCESS is written last, with a
 manifest (file list and sizes) so the pipeline can check completeness.
+
+With DELIVER_DIR set (e.g. data/generated), every file in that folder is sent
+instead of the files changed in git: that is how generated daily deltas go out.
 """
 
 from __future__ import annotations
@@ -17,9 +20,14 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-WATCHED_FOLDERS = ("data/incoming/", "data/initial/")
+WATCHED_FOLDERS = ("data/incoming/", "data/initial/", "data/generated/")
 DATA_TYPES = (".csv", ".json", ".ndjson", ".xml", ".parquet", ".xlsx")
 DATE_IN_NAME = re.compile(r"(20\d{2})(\d{2})(\d{2})")
+
+
+def folder_files(folder: str) -> list[str]:
+    """Every file under a folder (generated deliveries are not in git)."""
+    return sorted(p.as_posix() for p in Path(folder).rglob("*") if p.is_file())
 
 
 def changed_files(before: str, after: str, force_all: bool) -> list[str]:
@@ -75,8 +83,16 @@ def main() -> int:
     after = os.environ.get("AFTER_SHA", "HEAD")
     force_all = os.environ.get("FORCE_ALL", "false").lower() == "true"
     lake = os.environ.get("LAKE_ACCOUNT", "")
+    deliver_dir = os.environ.get(
+        "DELIVER_DIR", ""
+    )  # e.g. data/generated: send that folder, not the git diff
 
-    deliveries = plan(changed_files(before, after, force_all))
+    files = (
+        folder_files(deliver_dir)
+        if deliver_dir
+        else changed_files(before, after, force_all)
+    )
+    deliveries = plan(files)
     if not deliveries:
         print("No new data files in this push. Nothing to upload.")
         return 0

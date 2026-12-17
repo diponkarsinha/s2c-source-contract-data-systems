@@ -30,3 +30,19 @@ def test_plan_groups_by_date_and_skips_non_data_files():
     result = plan(files)
     assert list(result) == ["2026/11/01", "2026/11/02"]
     assert len(result["2026/11/01"]) == 2
+
+
+def test_generated_folder_is_delivered(tmp_path, monkeypatch):
+    from ingest_files import folder_files
+
+    target = tmp_path / "data" / "generated" / "sap" / "po_items"
+    target.mkdir(parents=True)
+    (target / "sap_po_items_ekpo_20261101.csv").write_text("x")
+    monkeypatch.chdir(tmp_path)
+    files = folder_files("data/generated")
+    assert files == ["data/generated/sap/po_items/sap_po_items_ekpo_20261101.csv"]
+    assert plan(files) == {
+        "2026/11/01": [
+            (files[0], "sap/po_items/2026/11/01/sap_po_items_ekpo_20261101.csv")
+        ]
+    }

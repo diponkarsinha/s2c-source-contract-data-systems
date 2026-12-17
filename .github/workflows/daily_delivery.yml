@@ -1,0 +1,96 @@
+name: daily_delivery
+
+# Simulates the source systems' nightly export: generate the day's delta files
+# (scripts/generate_delivery.py, seeded by date, so a re-run sends the same bytes)
+# and deliver them to landing/ with a _SUCCESS manifest, like the ingest workflow.
+#
+# The schedule only delivers when the repo variable DAILY_DELIVERY is "on":
+# off by default, so nothing runs (or costs) outside a planned test week.
+# "Run workflow" always delivers: pick a date for a backfill, and a scale for the scale test.
+on:
+  schedule:
+    - cron: "0 5 * * *" # 05:00 UTC, one hour before the s2c_daily DAG
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "First delivery date YYYYMMDD (empty = today, UTC)"
+        type: string
+        default: ""
+      days:
+        description: "Number of consecutive days"
+        type: string
+        default: "1"
+      scale:
+        description: "Multiplier for the 40 new PO lines a day (scale test)"
+        type: string
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ingest # never overlaps a push delivery
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    if: github.event_name == 'workflow_dispatch' || vars.DAILY_DELIVERY == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AZCOPY_VERSION: "10.34.3"
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Generate the delivery
+        env:
+          DATE_IN: ${{ inputs.date }}
+          DAYS: ${{ inputs.days || '1' }}
+          SCALE: ${{ inputs.scale || '1' }}
+        run: |
+          pip install -r requirements.txt
+          python scripts/generate_delivery.py --date "${DATE_IN:-$(date -u +%Y%m%d)}" --days "$DAYS" --scale "$SCALE"
+          find data/generated -type f -exec ls -l {} +
+
+      - name: Log in to Azure (OIDC, no secret)
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.INGEST_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Install AzCopy
+        run: |
+          curl -fsSL -o azcopy.tgz "https://github.com/Azure/azure-storage-azcopy/releases/download/v${AZCOPY_VERSION}/azcopy_linux_amd64_${AZCOPY_VERSION}.tar.gz"
+          tar xzf azcopy.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/azcopy'
+          azcopy --version
+
+      - name: Deliver to landing/
+        env:
+          AZCOPY_AUTO_LOGIN_TYPE: AZCLI
+          LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
+          DELIVER_DIR: data/generated
+        run: python scripts/ingest_files.py
+
+      # Goods receipts for the new PO lines (MERGE: rows already there stay unchanged).
+      - name: Upsert goods receipts into the source database
+        if: vars.SQL_SERVER != ''
+        env:
+          SQL_SERVER: ${{ vars.SQL_SERVER }}
+        run: |
+          pip install mssql-python==1.19.0
+          python scripts/sql_source.py
+
+      - name: Keep the delivered files as evidence
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: delivery-${{ github.run_id }}
+          path: data/generated/
+          retention-days: 30
