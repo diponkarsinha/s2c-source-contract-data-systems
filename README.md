@@ -1,12 +1,13 @@
-# s2c-practice-source
+# s2c-source-contract-data-systems
 
-Simulated **source systems** for my Source-to-Contract (S2C) data platform.
-The client (role-play: ADAM, Head of Procurement) delivers files from 5 systems.
+Simulated **source systems** for the Source-to-Contract (S2C) data platform
+([s2c-procurement-analytics-data-pipeline](https://github.com/diponkarsinha/s2c-procurement-analytics-data-pipeline)).
+A fictional procurement department delivers data from SAP, Ariba Contracts, Ariba Sourcing, a supplier-risk vendor and reference lists.
 In real life these come via SFTP, API or events; here, a Git push simulates a delivery.
 
 ## Sources
 
-| System | Table | Format | Owner (role-play) | Delivery |
+| System | Table | Format | Business owner (simulated) | Delivery |
 |---|---|---|---|---|
 | SAP | po_items | CSV | Procurement ops | Daily |
 | SAP | invoices | Parquet | Accounts payable | Daily |
