@@ -60,6 +60,13 @@ jobs:
         run: python scripts/ingest_files.py
 
       # The mock SAP database changes with each delivery: goods receipts for the new PO lines.
+      - name: Open the SQL firewall for this runner
+        if: vars.SQL_SERVER != ''
+        env:
+          SQL_SERVER: ${{ vars.SQL_SERVER }}
+          RULE_NAME: gh-run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: scripts/sql_firewall.sh open
+
       - name: Upsert goods receipts into the source database
         if: vars.SQL_SERVER != ''
         env:
@@ -67,6 +74,13 @@ jobs:
         run: |
           pip install mssql-python==1.19.0
           python scripts/sql_source.py
+
+      - name: Close the SQL firewall for this runner
+        if: always() && vars.SQL_SERVER != ''
+        env:
+          SQL_SERVER: ${{ vars.SQL_SERVER }}
+          RULE_NAME: gh-run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: scripts/sql_firewall.sh close || echo "::warning::firewall rule not removed"
 
   test:
     runs-on: ubuntu-latest

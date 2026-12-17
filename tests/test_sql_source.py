@@ -70,17 +70,25 @@ def _fake_driver(monkeypatch, errors: list[str]):
     class OperationalError(Exception):
         pass
 
+    class ProgrammingError(Exception):
+        pass
+
     calls = []
 
     def fake_connect(*_args, **_kwargs):
         calls.append(1)
         if errors:
-            raise OperationalError(errors.pop(0))
+            message = errors.pop(0)
+            raise (ProgrammingError if "not allowed" in message else OperationalError)(
+                message
+            )
         return "connection"
 
     fake = types.SimpleNamespace(
         connect=fake_connect,
-        exceptions=types.SimpleNamespace(OperationalError=OperationalError),
+        exceptions=types.SimpleNamespace(
+            OperationalError=OperationalError, ProgrammingError=ProgrammingError
+        ),
     )
     monkeypatch.setitem(sys.modules, "mssql_python", fake)
     monkeypatch.setenv("SQL_SERVER", "example.database.windows.net")
@@ -100,3 +108,10 @@ def test_connect_does_not_retry_other_errors(monkeypatch):
     with pytest.raises(error):
         sql_source.connect()
     assert len(calls) == 1
+
+
+def test_connect_waits_for_a_new_firewall_rule(monkeypatch):
+    blocked = "Cannot open server 's' requested by the login. Client with IP address '1.2.3.4' is not allowed to access the server."
+    calls, _ = _fake_driver(monkeypatch, [blocked])
+    assert sql_source.connect() == "connection"
+    assert len(calls) == 2
