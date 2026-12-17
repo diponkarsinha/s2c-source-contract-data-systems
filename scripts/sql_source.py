@@ -140,7 +140,8 @@ def connect():
     database = os.environ.get("SQL_DATABASE", "sqldb-s2c-source")
     return mssql_python.connect(
         f"Server=tcp:{server},1433;Database={database};Encrypt=yes;"
-        "Authentication=ActiveDirectoryDefault;Connection Timeout=120"
+        "Authentication=ActiveDirectoryDefault",
+        timeout=120,  # a serverless DB may need up to a minute to resume from auto-pause
     )
 
 
