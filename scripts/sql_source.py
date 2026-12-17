@@ -134,11 +134,13 @@ def build(data: Path = DATA) -> list[Receipt]:
     return sorted(by_key.values(), key=lambda r: (r.mblnr, r.mjahr, r.zeile))
 
 
-RESUMING = "is not currently available"  # error 40613: serverless DB still resuming from auto-pause
+# Errors that pass with time: the serverless DB resuming from auto-pause (40613),
+# and a firewall rule just added for this runner that is not active yet (40615).
+TRANSIENT = ("is not currently available", "is not allowed to access the server")
 
 
-def connect(attempts: int = 8, wait_seconds: int = 15):
-    """Connect; while the auto-paused DB resumes (about a minute), Azure refuses at once, so retry."""
+def connect(attempts: int = 12, wait_seconds: int = 15):
+    """Connect, retrying the transient errors: Azure refuses at once while the DB resumes or a rule propagates."""
     import mssql_python  # only needed when talking to the database
 
     server = os.environ["SQL_SERVER"]
@@ -150,11 +152,17 @@ def connect(attempts: int = 8, wait_seconds: int = 15):
                 "Authentication=ActiveDirectoryDefault",
                 timeout=120,
             )
-        except mssql_python.exceptions.OperationalError as e:
-            if RESUMING not in str(e) or attempt == attempts:
+        except (
+            mssql_python.exceptions.OperationalError,
+            mssql_python.exceptions.ProgrammingError,
+        ) as e:
+            if not any(t in str(e) for t in TRANSIENT) or attempt == attempts:
                 raise
+            reason = (
+                "resuming" if TRANSIENT[0] in str(e) else "firewall rule not active yet"
+            )
             print(
-                f"database resuming from auto-pause, retry {attempt}/{attempts - 1} in {wait_seconds}s"
+                f"database not reachable ({reason}), retry {attempt}/{attempts - 1} in {wait_seconds}s"
             )
             time.sleep(wait_seconds)
     raise RuntimeError("unreachable")
