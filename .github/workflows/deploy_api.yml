@@ -1,0 +1,91 @@
+name: deploy_api
+
+# Deploys the mock Ariba requests API (api/ariba_requests) to the Flex Consumption
+# Function App that the pipeline repo's Terraform creates when run_api = true.
+# The repo variable API_APP holds the app name (e.g. func-s2c-ariba-dev); while it is empty
+# the deploy job is skipped, so nothing runs or costs before the app exists.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - "data/initial/ariba_sourcing/requests/**"
+      - "scripts/build_api_package.sh"
+      - ".github/workflows/deploy_api.yml"
+  pull_request:
+    paths:
+      - "api/**"
+      - "scripts/build_api_package.sh"
+      - ".github/workflows/deploy_api.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Test the paging logic
+        run: pip install -r requirements.txt && python -m pytest -q tests/test_requests_api.py
+
+      - name: Build the package
+        run: scripts/build_api_package.sh build/ariba_api.zip
+
+      - name: Smoke test the packaged handler
+        working-directory: build
+        run: |
+          mkdir pkg && cd pkg && python -m zipfile -e ../ariba_api.zip .
+          python -I -c "
+          import sys, json; sys.path[:0] = ['.', '.python_packages/lib/site-packages']
+          import azure.functions as func, function_app as fa
+          fn = fa.get_requests.build().get_user_function()
+          get = lambda p: json.loads(fn(func.HttpRequest('GET', '/api/requests', params={'page': p}, body=b'')).get_body())
+          sizes = [len(get(str(p))['result']) for p in (1, 2, 3, 4)]
+          print('rows per page:', sizes)
+          assert sizes == [100, 100, 100, 0], sizes
+          "
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ariba-api-zip
+          path: build/ariba_api.zip
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && vars.API_APP != ''
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v7.0.0
+        with:
+          name: ariba-api-zip
+
+      - name: Log in to Azure (OIDC, no secret)
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.INGEST_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Deploy the zip (no remote build, the packages are inside)
+        env:
+          API_APP: ${{ vars.API_APP }}
+          API_RESOURCE_GROUP: ${{ vars.API_RESOURCE_GROUP || 'rg-s2c-dev' }}
+        run: |
+          az functionapp deployment source config-zip \
+            -g "$API_RESOURCE_GROUP" -n "$API_APP" --src ariba_api.zip --build-remote false -o none
+          echo "deployed to $API_APP"
