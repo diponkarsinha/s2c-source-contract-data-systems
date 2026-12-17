@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="${1:-$ROOT/build/ariba_api.zip}"
+OUT="$(realpath -m "${1:-$ROOT/build/ariba_api.zip}")" # absolute: the zip step runs inside the stage folder
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
